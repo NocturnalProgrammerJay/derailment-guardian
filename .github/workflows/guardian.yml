@@ -33,6 +33,6 @@ jobs:
       - name: Run the agents
         run: python -m guardian.check
         env:
-          GEMINI_API_KEY: ${{ secrets.GUARDIAN_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GUARDIAN_KEY || secrets.GEMINI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: "1"
