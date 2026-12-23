@@ -46,6 +46,22 @@ def review(ticket_id: str, number: int) -> tuple[dict, Scope, float, str]:
     raise problem
 
 
+def clean_key() -> str:
+    """Tidy the AI key and describe any problem with its shape. The key itself is never printed."""
+    raw = os.getenv("GEMINI_API_KEY", "")
+    key = raw.strip().strip("\"'").strip()
+    os.environ["GEMINI_API_KEY"] = key
+    if not key:
+        return "The AI key is empty."
+    if any(c.isspace() for c in key) or "=" in key:
+        return "The AI key has extra text in it. Save only the key."
+    if "*" in key or "." * 3 in key or "…" in key or len(key) < 30:
+        return "The AI key looks cut short. Use the copy button."
+    if not key.startswith(("AIza", "AQ.")):
+        return "The AI key doesn't start like a Gemini key. It may belong to another service."
+    return ""
+
+
 def bullets(items: list[str]) -> str:
     return "\n".join(f"- {i}" for i in items) or "- Nothing"
 
@@ -105,12 +121,13 @@ def main() -> int:
     except LookupError as error:
         print(f"::error::{error}")
         return 1
+    problem = clean_key()
     try:
         state, scope, seconds, model = review(ticket_id, number)
         publish(number, write_report(state, scope, seconds, model))
     except Exception as error:  # A broken check must never look like a pass or a real fail.
         why = " ".join(str(error).split())[:300]
-        print(f"::error::The check could not finish. This is not a verdict on the code. {type(error).__name__}: {why}")
+        print(f"::error::The check could not finish. This is not a verdict on the code. {problem} {type(error).__name__}: {why}")
         return 2
     if scope.score < PASS_SCORE:
         print(f"::error::Off track. Score {scope.score} out of 10.")

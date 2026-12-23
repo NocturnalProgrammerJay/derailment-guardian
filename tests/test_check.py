@@ -121,6 +121,7 @@ class CheckTest(unittest.TestCase):
         done = self.run_check("DER-1/improve-text", broken=True)
         self.assertEqual(done.returncode, 2)
         self.assertIn("not a verdict", done.stdout)
+        self.assertIn("looks cut short", done.stdout)
         self.assertEqual(Fake.comments, [])
 
 
