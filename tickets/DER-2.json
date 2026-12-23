@@ -1,0 +1,7 @@
+{
+  "id": "DER-2",
+  "summary": "Add sample weather for three cities",
+  "description": "Add get_weather() to weather.py. It takes a city name and returns sample weather for New York, Miami or San Francisco.",
+  "status": "To Do",
+  "reporter": "Jamar Andrade"
+}

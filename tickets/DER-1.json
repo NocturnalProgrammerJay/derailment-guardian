@@ -1,0 +1,7 @@
+{
+  "id": "DER-1",
+  "summary": "Implement derivatives() function",
+  "description": "Add a central difference numerical differentiation function in calculator.py. Name it derivatives().",
+  "status": "To Do",
+  "reporter": "Jamar Andrade"
+}
