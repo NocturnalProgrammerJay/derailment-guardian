@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class Fake(BaseHTTPRequestHandler):
-    score, broken, comments, titles, asked = 1, False, [], {}, []
+    score, broken, down, comments, titles, asked = 1, False, None, [], {}, []
 
     def log_message(self, *args):
         pass
@@ -46,19 +46,18 @@ class Fake(BaseHTTPRequestHandler):
         if "/comments" in self.path:
             Fake.comments.append({"id": 1, "body": body["body"], "user": {"type": "Bot"}})
             return self.reply({})
-        if Fake.broken:
-            return self.reply({"error": {"message": "down"}}, 500)
-        prompt = json.dumps(body["messages"])
+        if Fake.broken or (Fake.down and Fake.down in self.path):
+            return self.reply({"error": {"code": 500, "message": "down", "status": "INTERNAL"}}, 500)
+        prompt = json.dumps(body)
         Fake.asked.append(prompt)
-        tools = [t["function"]["name"] for t in body.get("tools", [])]
-        answered = body["messages"][-1]["role"] == "tool"
-        message = {"role": "assistant", "content": "Done."}
+        tools = [d["name"] for t in body.get("tools", []) for d in t.get("functionDeclarations", [])]
+        answered = any("functionResponse" in p for p in body["contents"][-1]["parts"])
+        part = {"text": "Done."}
         if tools and not answered:
-            message = {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": tools[0], "arguments": "{}"}}]}
+            part = {"functionCall": {"name": tools[0], "args": {}}, "thoughtSignature": "c2lnbmVk"}
         elif "Scope Meter Bot" in prompt:
-            message["content"] = json.dumps({"score": Fake.score, "reason": "Because.", "missing": ["derivatives()"], "extra": []})
-        self.reply({"id": "x", "object": "chat.completion", "created": 1, "model": "fake", "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                    "choices": [{"index": 0, "finish_reason": "tool_calls" if message.get("tool_calls") else "stop", "message": message}]})
+            part = {"text": json.dumps({"score": Fake.score, "reason": "Because.", "missing": ["derivatives()"], "extra": []})}
+        self.reply({"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}]})
 
 
 class CheckTest(unittest.TestCase):
@@ -78,8 +77,9 @@ class CheckTest(unittest.TestCase):
             event = Path(folder) / "event.json"
             event.write_text(json.dumps({"pull_request": {"number": 7, "title": title}}), encoding="utf-8")
             env = {**os.environ, "GITHUB_EVENT_PATH": str(event), "GITHUB_API_URL": self.url, "GITHUB_REPOSITORY": "a/b",
-                   "MODEL_ID": "openai/fake", "BACKUP_MODEL_ID": "", "OPENAI_API_BASE": self.url, "OPENAI_API_KEY": "none", "PYTHONIOENCODING": "utf-8"}
+                   "GOOGLE_GEMINI_BASE_URL": self.url, "GEMINI_API_KEY": "none", "ATTEMPTS": "1", "PYTHONIOENCODING": "utf-8"}
             env.pop("JIRA_BASE_URL", None)
+            env.pop("GOOGLE_API_KEY", None)
             return subprocess.run([sys.executable, "-m", "guardian.check"], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=110)
 
     def test_off_track_fails_and_comments(self):
@@ -106,6 +106,15 @@ class CheckTest(unittest.TestCase):
     def test_title_needs_a_real_ticket(self):
         self.assertEqual(self.run_check("improve text").returncode, 1)
         self.assertIn("no ticket called DER-99", self.run_check("DER-99/ghost").stdout)
+
+    def test_backup_model_takes_over(self):
+        Fake.comments, Fake.down = [], "gemini-3.5-flash-lite"
+        try:
+            done = self.run_check("DER-1/derivatives", score=9)
+        finally:
+            Fake.down = None
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr[-1500:])
+        self.assertIn("gemini-3.1-flash-lite", Fake.comments[0]["body"])
 
     def test_broken_ai_is_not_a_verdict(self):
         Fake.comments = []

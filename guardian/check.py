@@ -9,17 +9,17 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
-from .agents import MODEL, PASS_SCORE, Scope, build_team
+from .agents import MODELS, PASS_SCORE, Scope, build_team
 from .tools import github, load_ticket, ticket_from_title
 
 MARK = "<!-- derailment-guardian -->"
 
 
-async def run_agents(ticket_id: str, number: int) -> tuple[dict, float]:
+async def run_agents(ticket_id: str, number: int, model: str) -> tuple[dict, float]:
     started = time.monotonic()
     sessions = InMemorySessionService()
     session = await sessions.create_session(app_name="guardian", user_id="github", state={"ticket_id": ticket_id, "pr_number": number})
-    runner = Runner(agent=build_team(), app_name="guardian", session_service=sessions)
+    runner = Runner(agent=build_team(model), app_name="guardian", session_service=sessions)
     ask = types.Content(role="user", parts=[types.Part(text=f"Does pull request {number} match ticket {ticket_id}?")])
     async for event in runner.run_async(user_id="github", session_id=session.id, new_message=ask):
         for part in (event.content.parts if event.content and event.content.parts else []):
@@ -34,11 +34,23 @@ async def run_agents(ticket_id: str, number: int) -> tuple[dict, float]:
     return dict(done.state), time.monotonic() - started
 
 
+def review(ticket_id: str, number: int) -> tuple[dict, Scope, float, str]:
+    """Run the team. If the first model fails, start over with the backup."""
+    for model in MODELS:
+        try:
+            state, seconds = asyncio.run(run_agents(ticket_id, number, model))
+            return state, Scope.model_validate(state["scope"]), seconds, model
+        except Exception as error:
+            print(f"{model} could not finish: {type(error).__name__}: {str(error)[:600]}", flush=True)
+            problem = error
+    raise problem
+
+
 def bullets(items: list[str]) -> str:
     return "\n".join(f"- {i}" for i in items) or "- Nothing"
 
 
-def write_report(state: dict, scope: Scope, seconds: float) -> str:
+def write_report(state: dict, scope: Scope, seconds: float, model: str) -> str:
     passed = scope.score >= PASS_SCORE
     ticket, pull = state["ticket"], state["pull"]
     files = ", ".join(f"`{f['filename']}`" for f in pull["files"]) or "none"
@@ -64,7 +76,7 @@ def write_report(state: dict, scope: Scope, seconds: float) -> str:
 
 **Tip:** {state.get('advice', '')}
 
-<sub>Checked in {seconds:.0f} seconds by five agents using {MODEL.split('/')[-1]}. A score of {PASS_SCORE} or more passes.</sub>
+<sub>Checked in {seconds:.0f} seconds by five agents using {model}. A score of {PASS_SCORE} or more passes.</sub>
 """
 
 
@@ -94,12 +106,11 @@ def main() -> int:
         print(f"::error::{error}")
         return 1
     try:
-        state, seconds = asyncio.run(run_agents(ticket_id, number))
-        scope = Scope.model_validate(state["scope"])
-        publish(number, write_report(state, scope, seconds))
+        state, scope, seconds, model = review(ticket_id, number)
+        publish(number, write_report(state, scope, seconds, model))
     except Exception as error:  # A broken check must never look like a pass or a real fail.
-        print(f"::error::The check could not finish ({type(error).__name__}). This is not a verdict on the code.")
-        print(str(error)[:600], file=sys.stderr)
+        why = " ".join(str(error).split())[:300]
+        print(f"::error::The check could not finish. This is not a verdict on the code. {type(error).__name__}: {why}")
         return 2
     if scope.score < PASS_SCORE:
         print(f"::error::Off track. Score {scope.score} out of 10.")
